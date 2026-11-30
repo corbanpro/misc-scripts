@@ -2,6 +2,25 @@
 
 dirs=(~/dev ~/.scripts ~/.config ~/.config/nvim)
 
+# Shared repo discovery (same as uall.sh): a root is a repo if it has .git,
+# otherwise its direct children that have .git are the repos. Skips archive/.
+discover_repos() {
+	local root=$1
+	[ -d "$root" ] || return
+	if [ -e "$root/.git" ]; then
+		printf '%s\n' "$root"
+		return
+	fi
+	find "$root" -mindepth 1 -maxdepth 1 -type d ! -name archive -exec test -e '{}/.git' \; -print | sort
+}
+
+repos=()
+for root in "${dirs[@]}"; do
+	while IFS= read -r repo_path; do
+		repos+=("$repo_path")
+	done < <(discover_repos "$root")
+done
+
 check_ssh=0
 for arg in "$@"; do
 	case "$arg" in
@@ -104,49 +123,23 @@ check_main_up_to_date() {
 	fi
 }
 
-# Function to traverse directories and check for git repositories
+# Run one mode's check against a discovered repo
 check_directory() {
 	local dir=$1
-	local resolved
-	resolved=$(realpath "$dir" 2>/dev/null) || resolved="$dir"
-	if [[ "$resolved" == "$HOME/dev/archive" || "$resolved" == "$HOME/dev/archive/"* ]]; then
-		return
-	fi
-	# .git may be a directory or a gitfile (worktrees and submodules).
-	if [ -e "$dir/.git" ]; then
-		case "$mode" in
-		unpushed) check_unpushed_commits "$dir" ;;
-		uncommitted) check_uncommitted_changes "$dir" ;;
-		master) check_branch_not_master "$dir" ;;
-		extra_branches) check_for_extra_branches "$dir" ;;
-		master_current) check_main_up_to_date "$dir" ;;
-		ssh) check_ssh_remotes "$dir" ;;
-		esac
-	else
-		check_subdirectories "$dir"
-	fi
-}
-
-# Function to traverse subdirectories, skipping ignored paths
-check_subdirectories() {
-	local dir=$1
-	local ignore=(".go" ".aws" ".cache" ".cargo" ".cdk" ".cfm-schema" ".docker" ".gradle" ".hg" ".java" ".npm" ".nuxt" ".rustup" ".stack-work" ".svn" ".vim" ".wakatime" "dist" "node_modules" "target" "vendor" ".local" ".ebcli-virtual-env" ".dotnet" ".autojump")
-	# fd appends a trailing slash, which makes ${path##*/} empty and skips the ignore list.
-	while IFS= read -r subdirectory; do
-		subdirectory="${subdirectory%/}"
-		if [ -d "$subdirectory" ]; then
-			if [[ " ${ignore[*]} " =~ " ${subdirectory##*/} " ]]; then
-				continue
-			fi
-			check_directory "$subdirectory"
-		fi
-	done < <(fd --type d -d 1 . "$dir")
+	case "$mode" in
+	unpushed) check_unpushed_commits "$dir" ;;
+	uncommitted) check_uncommitted_changes "$dir" ;;
+	master) check_branch_not_master "$dir" ;;
+	extra_branches) check_for_extra_branches "$dir" ;;
+	master_current) check_main_up_to_date "$dir" ;;
+	ssh) check_ssh_remotes "$dir" ;;
+	esac
 }
 
 mode="uncommitted"
 echo "Checking for untracked changes"
 
-for d in "${dirs[@]}"; do
+for d in "${repos[@]}"; do
 	check_directory "$d"
 done
 
@@ -154,7 +147,7 @@ mode="unpushed"
 echo
 echo "Checking for unpushed commits"
 
-for d in "${dirs[@]}"; do
+for d in "${repos[@]}"; do
 	check_directory "$d"
 done
 
@@ -162,7 +155,7 @@ mode="master"
 echo
 echo "Checking for branches not on main"
 
-for d in "${dirs[@]}"; do
+for d in "${repos[@]}"; do
 	check_directory "$d"
 done
 
@@ -170,7 +163,7 @@ mode="extra_branches"
 echo
 echo "Checking for extra branches"
 
-for d in "${dirs[@]}"; do
+for d in "${repos[@]}"; do
 	check_directory "$d"
 done
 
@@ -179,7 +172,7 @@ if [[ "$check_ssh" -eq 1 ]]; then
 	echo
 	echo "Checking for SSH remotes"
 
-	for d in "${dirs[@]}"; do
+	for d in "${repos[@]}"; do
 		check_directory "$d"
 	done
 fi

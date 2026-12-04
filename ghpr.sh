@@ -7,8 +7,10 @@
 # The pull request body is --body, or stdin when stdin is not a terminal.
 # With neither, the commit message is the body.
 #
-# Call once per repository. This script does not choose the repo, branch,
-# commit message, or title, and it does not edit source files.
+# Call once per repository. This script does not choose the repo, commit
+# message, or title, and it does not edit source files. If origin already has
+# the requested branch and this checkout is not continuing an open pull
+# request on it, the script pushes <branch>-2, -3, … instead of that branch.
 
 set -euo pipefail
 
@@ -108,6 +110,75 @@ if [[ -z "$current" ]]; then
 	exit 1
 fi
 
+# Exit 0 when origin has the branch, 1 when it does not, 2 when the check failed.
+remote_has_branch() {
+	local rc=0
+	git ls-remote --exit-code --heads origin "$1" >/dev/null 2>&1 || rc=$?
+	case "$rc" in
+	0) return 0 ;;
+	2) return 1 ;;
+	*)
+		echo "could not check origin/$1 (git ls-remote exit $rc)" >&2
+		return 2
+		;;
+	esac
+}
+
+# Print the first <name>-N that is free on origin and locally.
+next_free_branch() {
+	local name="$1"
+	local i=2
+	local candidate rc
+	while ((i <= 50)); do
+		candidate="${name}-${i}"
+		rc=0
+		remote_has_branch "$candidate" || rc=$?
+		if [[ "$rc" -eq 2 ]]; then
+			return 2
+		fi
+		if [[ "$rc" -eq 1 ]] && ! git show-ref --verify --quiet "refs/heads/$candidate"; then
+			printf '%s\n' "$candidate"
+			return 0
+		fi
+		i=$((i + 1))
+	done
+	echo "could not find a free branch name starting at $name" >&2
+	return 1
+}
+
+requested="$branch"
+rc=0
+remote_has_branch "$branch" || rc=$?
+if [[ "$rc" -eq 2 ]]; then
+	exit 1
+fi
+if [[ "$rc" -eq 0 ]]; then
+	reuse=0
+	if [[ "$current" == "$branch" ]]; then
+		open_url=""
+		if open_url=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // ""' 2>/dev/null); then
+			if [[ -n "$open_url" ]]; then
+				reuse=1
+			fi
+		else
+			tracked=""
+			tracked=$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)
+			if [[ "$tracked" == "origin/$branch" ]]; then
+				echo "warning: could not list open pull requests; keeping $branch because it already tracks origin/$branch" >&2
+				reuse=1
+			fi
+		fi
+	fi
+	if [[ "$reuse" -eq 0 ]]; then
+		branch=$(next_free_branch "$requested") || exit 1
+		echo "origin/$requested already exists; this checkout is not continuing an open pull request on it, so using $branch" >&2
+		if [[ "$current" == "$requested" ]]; then
+			git checkout -b "$branch"
+			current="$branch"
+		fi
+	fi
+fi
+
 if [[ "$current" != "$branch" ]]; then
 	if [[ "$current" == "$base" ]]; then
 		git checkout -b "$branch"
@@ -187,9 +258,13 @@ if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
 	exit 1
 fi
 
-if url=$(gh pr view --json url -q .url 2>/dev/null); then
-	echo "$url"
-	exit 0
+# gh pr view also returns merged and closed pull requests. Only an open one
+# means this branch already has the pull request we should update.
+if open_url=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // ""' 2>/dev/null); then
+	if [[ -n "$open_url" ]]; then
+		echo "$open_url"
+		exit 0
+	fi
 fi
 
 gh pr create --base "$base" --head "$branch" --title "$title" --body "$body"

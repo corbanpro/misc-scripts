@@ -110,12 +110,16 @@ if [[ -z "$current" ]]; then
 	exit 1
 fi
 
-# Exit 0 when origin has the branch, 1 when it does not, 2 when the check failed.
-remote_has_branch() {
-	local rc=0
-	git ls-remote --exit-code --heads origin "$1" >/dev/null 2>&1 || rc=$?
+# Print the remote commit SHA when origin has the branch (exit 0),
+# exit 1 when it does not, exit 2 when the check failed.
+remote_branch_sha() {
+	local out rc=0
+	out=$(git ls-remote --exit-code --heads origin "$1" 2>/dev/null) || rc=$?
 	case "$rc" in
-	0) return 0 ;;
+	0)
+		printf '%s\n' "${out%%[[:space:]]*}"
+		return 0
+		;;
 	2) return 1 ;;
 	*)
 		echo "could not check origin/$1 (git ls-remote exit $rc)" >&2
@@ -132,7 +136,7 @@ next_free_branch() {
 	while ((i <= 50)); do
 		candidate="${name}-${i}"
 		rc=0
-		remote_has_branch "$candidate" || rc=$?
+		remote_branch_sha "$candidate" >/dev/null || rc=$?
 		if [[ "$rc" -eq 2 ]]; then
 			return 2
 		fi
@@ -148,15 +152,17 @@ next_free_branch() {
 
 requested="$branch"
 rc=0
-remote_has_branch "$branch" || rc=$?
+remote_sha=$(remote_branch_sha "$branch") || rc=$?
 if [[ "$rc" -eq 2 ]]; then
 	exit 1
 fi
 if [[ "$rc" -eq 0 ]]; then
 	reuse=0
 	if [[ "$current" == "$branch" ]]; then
-		open_url=""
-		if open_url=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // ""' 2>/dev/null); then
+		local_sha=$(git rev-parse HEAD)
+		if [[ -n "$remote_sha" && "$remote_sha" == "$local_sha" ]]; then
+			reuse=1
+		elif open_url=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // ""' 2>/dev/null); then
 			if [[ -n "$open_url" ]]; then
 				reuse=1
 			fi

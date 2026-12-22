@@ -1,11 +1,55 @@
 #!/usr/bin/env bash
-# Print the title and link of every open, non-draft pull request by corbanpro
+# Print the link of every open, non-draft pull request by corbanpro
 # in signalscode that is not labeled include-in-next-deploy.
+# Optionally filter results to PRs whose title contains the given search string.
+# Pass -d/--descriptions to also print each PR title.
+#
+# Usage: pr_links [-d|--descriptions] [title-search]
 #
 # is:open is:pr author:corbanpro archived:false draft:false org:signalscode
 # sort:updated-desc -label:include-in-next-deploy
 
 set -euo pipefail
+
+show_descriptions=0
+args=()
+
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	-d | --descriptions)
+		show_descriptions=1
+		shift
+		;;
+	-h | --help)
+		cat <<'EOF'
+Usage: pr_links [-d|--descriptions] [title-search]
+
+Print links for open, non-draft PRs by corbanpro in signalscode that are
+not labeled include-in-next-deploy. An optional title-search keeps only
+PRs whose title contains that string.
+
+  -d, --descriptions  also print each PR title
+EOF
+		exit 0
+		;;
+	--)
+		shift
+		args+=("$@")
+		break
+		;;
+	-*)
+		echo "unknown flag: $1" >&2
+		echo "Usage: pr_links [-d|--descriptions] [title-search]" >&2
+		exit 2
+		;;
+	*)
+		args+=("$1")
+		shift
+		;;
+	esac
+done
+
+query="${args[*]:-}"
 
 gh search prs \
 	is:open \
@@ -19,5 +63,9 @@ gh search prs \
 	--order desc \
 	--limit 1000 \
 	--json title,url \
-	--template '{{range .}}{{.title}}{{"\n"}}{{.url}}{{"\n\n"}}{{end}}' \
-	-- -label:include-in-next-deploy
+	-- -label:include-in-next-deploy \
+| jq -r --arg q "$query" --arg d "$show_descriptions" '
+	.[]
+	| select($q == "" or (.title | ascii_downcase | contains($q | ascii_downcase)))
+	| if $d == "1" then "\(.title)\n\(.url)\n" else .url end
+'

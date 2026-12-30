@@ -2,10 +2,11 @@
 # Commit the current tree, push the branch, and open a pull request for one repo.
 #
 # Usage:
-#   ghpr.sh --repo <path> --branch <name> --commit <message> --title <pr title>
+#   ghpr.sh --repo <path> --branch <name> --commit <message> --title <pr title> [--ready]
 #
 # The pull request body is --body, or stdin when stdin is not a terminal.
 # With neither, the commit message is the body.
+# New pull requests are drafts unless --ready is passed.
 #
 # Call once per repository. This script does not choose the repo, commit
 # message, or title, and it does not edit source files. If origin already has
@@ -16,9 +17,10 @@ set -euo pipefail
 
 usage() {
 	cat <<'EOF'
-Usage: ghpr.sh --repo <path> --branch <name> --commit <message> --title <pr title> [--body <text>]
+Usage: ghpr.sh --repo <path> --branch <name> --commit <message> --title <pr title> [--body <text>] [--ready]
 
 The pull request body may be passed with --body or on stdin.
+New pull requests are drafts unless --ready is passed.
 EOF
 }
 
@@ -27,6 +29,7 @@ branch=""
 commit=""
 title=""
 body=""
+ready=0
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -49,6 +52,10 @@ while [[ $# -gt 0 ]]; do
 	--body)
 		body="${2:-}"
 		shift 2
+		;;
+	--ready)
+		ready=1
+		shift
 		;;
 	-h | --help)
 		usage
@@ -273,4 +280,8 @@ if open_url=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url
 	fi
 fi
 
-gh pr create --base "$base" --head "$branch" --title "$title" --body "$body"
+if [[ "$ready" -eq 1 ]]; then
+	gh pr create --base "$base" --head "$branch" --title "$title" --body "$body"
+else
+	gh pr create --draft --base "$base" --head "$branch" --title "$title" --body "$body"
+fi
